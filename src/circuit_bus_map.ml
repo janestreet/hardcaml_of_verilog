@@ -120,7 +120,7 @@ module Cell_port = struct
       { cell_instance_name : string
       ; port_name : string
       }
-    [@@deriving sexp_of, compare ~localize]
+    [@@deriving sexp_of, compare]
   end
 
   include T

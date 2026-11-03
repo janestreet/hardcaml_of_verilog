@@ -2,6 +2,6 @@
  (name hardcaml_of_verilog)
  (public_name hardcaml_of_verilog)
  (libraries base core_unix.filename_unix hardcaml hardcaml_tools_config
-   jsonaf stdio unix)
+   jsonaf jane_rope stdio unix)
  (preprocess
   (pps ppx_jane ppx_jsonaf_conv ppx_hardcaml)))

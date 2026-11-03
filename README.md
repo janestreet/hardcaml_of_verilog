@@ -1,5 +1,4 @@
-Verilog to Hardcaml conversion
-==============================
+# Verilog to Hardcaml conversion
 
 Use the opensource Verilog synthesis tool [Yosys](https://github.com/YosysHQ/yosys)
 to read a synthesizable Verilog design, convert it to a structural netlist
@@ -75,7 +74,7 @@ limitations are known
 1. only supports 1 write clock domain
 2. read-before-write and write-before-read behaviour only really makes sense if the read and
    write clocks are in the same clock domain.
-3. Memory initialization is not supported.
+3. Initialization is only supported for read-only memories.
 
 In yosys use;
 

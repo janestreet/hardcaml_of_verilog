@@ -3,7 +3,7 @@ module Bit = Yosys_netlist.Bit
 
 module Bus = struct
   module T = struct
-    type t = Bit.t list [@@deriving sexp_of, compare ~localize]
+    type t = Bit.t list [@@deriving sexp_of, compare]
   end
 
   include T
