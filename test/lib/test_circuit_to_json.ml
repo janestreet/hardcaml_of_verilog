@@ -5,8 +5,7 @@ open Hardcaml_of_verilog
 
 module I = struct
   type 'a t =
-    { clock : 'a
-    ; clear : 'a
+    { clocking : 'a Clocking.t
     ; a : 'a [@bits 1]
     ; b : 'a [@bits 1]
     }
@@ -18,40 +17,34 @@ module O = struct
 end
 
 let create (i : _ I.t) =
-  let spec = Reg_spec.create ~clock:i.clock ~clear:i.clear () in
+  let spec = Clocking.to_spec i.clocking in
   { O.y = reg spec ~enable:vdd (i.a +: i.b) }
 ;;
 
 let%expect_test "simple adder to json" =
-  let config =
-    { Circuit.Config.default with
-      (* Ensure printed signal UIDs are stable *)
-      normalize_uids = true
-    }
-  in
   let module Circuit = Hardcaml.Circuit.With_interface (I) (O) in
-  let circuit = Circuit.create_exn ~name:"adder" ~config create in
+  let circuit = Circuit.create_exn ~name:"adder" create in
   let json =
     Circuit_to_json.convert ~debug:true circuit |> Expert.Yosys_netlist.to_string_hum
   in
   Out_channel.print_string json;
   [%expect
     {|
-    (!ignore_set (11))
-    (!driver_map ((2 1) (4 3) (6 5) (8 7) (9 12)))
+    (!ignore_set (12))
+    (!driver_map ((7 3) (8 4) (9 5) (10 6) (14 13)))
     (!select_map ())
-    Wire[id:9 bits:1 names:y deps:12] -> 12
-    Reg[id:12 bits:1 names: deps:10,4,2,11]
-    Op[id:10 bits:1 names: deps:8,6] = add
-    Wire[id:8 bits:1 names: deps:7] -> 7
-    Wire[id:7 bits:1 names:a deps:] -> ()
-    Wire[id:6 bits:1 names: deps:5] -> 5
-    Wire[id:5 bits:1 names:b deps:] -> ()
-    Wire[id:4 bits:1 names: deps:3] -> 3
+    Wire[id:14 bits:1 names:y deps:13] -> 13
+    Reg[id:13 bits:1 names: deps:11,7,8,12]
+    Op[id:11 bits:1 names: deps:9,10] = add
+    Wire[id:9 bits:1 names: deps:5] -> 5
+    Wire[id:5 bits:1 names:a deps:] -> ()
+    Wire[id:10 bits:1 names: deps:6] -> 6
+    Wire[id:6 bits:1 names:b deps:] -> ()
+    Wire[id:7 bits:1 names: deps:3] -> 3
     Wire[id:3 bits:1 names:clock deps:] -> ()
-    Wire[id:2 bits:1 names: deps:1] -> 1
-    Wire[id:1 bits:1 names:clear deps:] -> ()
-    Const[id:11 bits:1 names: deps:] = 0
+    Wire[id:8 bits:1 names: deps:4] -> 4
+    Wire[id:4 bits:1 names:clear deps:] -> ()
+    Const[id:12 bits:1 names: deps:] = 0
     {
       "creator": "hardcaml",
       "modules": {
@@ -66,30 +59,30 @@ let%expect_test "simple adder to json" =
             "clear": {
               "direction": "input",
               "bits": [
-                1
+                4
               ]
             },
             "a": {
               "direction": "input",
               "bits": [
-                7
+                5
               ]
             },
             "b": {
               "direction": "input",
               "bits": [
-                5
+                6
               ]
             },
             "y": {
               "direction": "output",
               "bits": [
-                12
+                13
               ]
             }
           },
           "cells": {
-            "$gate10": {
+            "$gate11": {
               "hide_name": 0,
               "type": "$add",
               "parameters": {},
@@ -100,17 +93,17 @@ let%expect_test "simple adder to json" =
               },
               "connections": {
                 "A": [
-                  7
-                ],
-                "B": [
                   5
                 ],
+                "B": [
+                  6
+                ],
                 "Y": [
-                  10
+                  11
                 ]
               }
             },
-            "$procdff$12": {
+            "$procdff$13": {
               "hide_name": 0,
               "type": "$our_dff",
               "parameters": {},
@@ -124,10 +117,10 @@ let%expect_test "simple adder to json" =
               },
               "connections": {
                 "D": [
-                  10
+                  11
                 ],
                 "CLR": [
-                  1
+                  4
                 ],
                 "RST": [
                   0
@@ -139,7 +132,7 @@ let%expect_test "simple adder to json" =
                   0
                 ],
                 "Q": [
-                  12
+                  13
                 ]
               }
             }

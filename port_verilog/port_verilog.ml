@@ -25,21 +25,22 @@ struct
       let hardcaml_circuit = X.hardcaml_circuit in
       let verilog_circuit = Verilog.circuit in
       let%bind.Or_error t =
-        Hardcaml_verify.Sec.create
+        Hardcaml_formal_verification.Sec.create
           ~instantiation_ports_match:Left_is_subset_of_right
           verilog_circuit
           hardcaml_circuit
       in
       let propositions =
         List.map instantiation_propositions ~f:(fun name ->
-          Hardcaml_verify.Sec.find_instantiation_inputs_proposition t ~name
+          Hardcaml_formal_verification.Sec.find_instantiation_inputs_proposition t ~name
           |> Option.value_exn)
         @ List.map register_propositions ~f:(fun name ->
-          Hardcaml_verify.Sec.find_register_inputs_proposition t ~name |> Option.value_exn)
+          Hardcaml_formal_verification.Sec.find_register_inputs_proposition t ~name
+          |> Option.value_exn)
       in
       match propositions with
-      | [] -> Hardcaml_verify.Sec.circuits_equivalent t
-      | _ -> Hardcaml_verify.Sec.equivalent propositions
+      | [] -> Hardcaml_formal_verification.Sec.circuits_equivalent t
+      | _ -> Hardcaml_formal_verification.Sec.equivalent propositions
     ;;
 
     let find_instantiation_ports instantiation_name =
@@ -74,14 +75,14 @@ struct
         (List.map port_names ~f:(fun port_name ->
            ( port_name
            , match
-               Hardcaml_verify.Sec.find_instantiation_input_port_proposition
+               Hardcaml_formal_verification.Sec.find_instantiation_input_port_proposition
                  t
                  ~instantiation_name
                  ~port_name
              with
              | None -> No_port
              | Some proposition ->
-               (match Hardcaml_verify.Sec.equivalent [ proposition ] with
+               (match Hardcaml_formal_verification.Sec.equivalent [ proposition ] with
                 | Ok Unsat -> Qed
                 | Ok (Sat _) -> Different
                 | Error _ -> Error) )))
@@ -103,11 +104,13 @@ struct
         (List.map port_names ~f:(fun port_name ->
            ( port_name
            , match
-               Hardcaml_verify.Sec.find_circuit_output_port_proposition t ~port_name
+               Hardcaml_formal_verification.Sec.find_circuit_output_port_proposition
+                 t
+                 ~port_name
              with
              | None -> No_port
              | Some proposition ->
-               (match Hardcaml_verify.Sec.equivalent [ proposition ] with
+               (match Hardcaml_formal_verification.Sec.equivalent [ proposition ] with
                 | Ok Unsat -> Qed
                 | Ok (Sat _) -> Different
                 | Error _ -> Error) )))
@@ -133,7 +136,8 @@ struct
             Verify.verify ~instantiation_propositions ~register_propositions ()
           in
           print_s
-            [%message (result : Hardcaml_verify.Sec.Equivalence_result.t Or_error.t)]]
+            [%message
+              (result : Hardcaml_formal_verification.Sec.Equivalence_result.t Or_error.t)]]
   ;;
 
   let command_verify_ports =
@@ -149,7 +153,7 @@ struct
             let hardcaml_circuit = X.hardcaml_circuit in
             let verilog_circuit = Verify.Verilog.circuit in
             let%bind.Or_error t =
-              Hardcaml_verify.Sec.create
+              Hardcaml_formal_verification.Sec.create
                 ~instantiation_ports_match:Left_is_subset_of_right
                 verilog_circuit
                 hardcaml_circuit

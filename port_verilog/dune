@@ -1,6 +1,6 @@
 (library
  (name hardcaml_port_verilog)
  (public_name hardcaml_of_verilog.port)
- (libraries core hardcaml hardcaml_of_verilog hardcaml_verify)
+ (libraries core hardcaml hardcaml_verify hardcaml_of_verilog)
  (preprocess
   (pps ppx_jane)))

@@ -18,6 +18,7 @@ depends: [
   "hardcaml"
   "hardcaml_tools_config"
   "hardcaml_verify"
+  "jane_rope"
   "jsonaf"
   "ppx_hardcaml"
   "ppx_jane"

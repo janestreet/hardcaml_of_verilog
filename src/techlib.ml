@@ -225,6 +225,25 @@ module Op2 = struct
         O.{ y = a *: b } )
   ;;
 
+  let log_shift ?(overflow = `Zero) ~f a ~by =
+    let amount_width = Int.max 1 (Int.ceil_log2 (width a)) in
+    if width by <= amount_width
+    then Signal.log_shift ~f a ~by
+    else (
+      let overflowed = any_bit_set by.:[width by - 1, amount_width] in
+      let by =
+        (* [Signal.log_shift] raises for [by] of 63 bits or more, so detect overflow and
+           truncate [by] here *)
+        sel_bottom by ~width:amount_width
+      in
+      let overflow =
+        match overflow with
+        | `Zero -> zero (width a)
+        | `Sign -> repeat (msb a) ~count:(width a)
+      in
+      mux2 overflowed overflow (Signal.log_shift ~f a ~by))
+  ;;
+
   let fs f _ p i =
     let p = P.map ~f:pint p in
     assert (width i.I.a = p.P.a_width);
@@ -253,7 +272,14 @@ module Op2 = struct
   ;;
 
   let sshl = "$sshl", fss (fun _ a b -> log_shift ~f:sll a ~by:b)
-  let sshr = "$sshr", fss (fun s a b -> log_shift ~f:(if s = 1 then sra else srl) a ~by:b)
+
+  let sshr =
+    ( "$sshr"
+    , fss (fun signed a b ->
+        let f = if signed = 1 then sra else srl in
+        let overflow = if signed = 1 then `Sign else `Zero in
+        log_shift ~overflow ~f a ~by:b) )
+  ;;
 
   let shift =
     ( "$shift"
@@ -1036,6 +1062,15 @@ module Mem = struct
     [@@deriving hardcaml]
   end
 
+  module Rom_I = struct
+    type 'a t =
+      { rd_addr : 'a [@rtlname "RD_ADDR"]
+      ; rd_clk : 'a [@rtlname "RD_CLK"]
+      ; rd_en : 'a [@rtlname "RD_EN"]
+      }
+    [@@deriving hardcaml]
+  end
+
   module I = struct
     type 'a t =
       { rd_addr : 'a [@rtlname "RD_ADDR"]
@@ -1053,7 +1088,8 @@ module Mem = struct
     type 'a t = { rd_data : 'a [@rtlname "RD_DATA"] } [@@deriving hardcaml]
   end
 
-  module W = Implement_cell (P) (I) (O)
+  module Rom_W = Implement_cell (P) (Rom_I) (O)
+  module Ram_W = Implement_cell (P) (I) (O)
 
   let get_input_base_width p =
     I.
@@ -1106,7 +1142,97 @@ module Mem = struct
       Array.sub wren ~pos:(p.P.width * j) ~len:p.P.width)
   ;;
 
-  let mem cell p i =
+  let rom _ p (i : Signal.t Rom_I.t) =
+    let memory_initialization parameter ~size ~width =
+      let contents =
+        match parameter.Parameter.value with
+        | Int value -> Bits.of_int_trunc ~width:(size * width) value
+        | String value ->
+          let value =
+            String.map value ~f:(function
+              | 'x' | 'X' | 'z' | 'Z' -> '0'
+              | bit -> bit)
+          in
+          Bits.of_string [%string "%{size * width#Int}'b%{value}"]
+        | _ ->
+          raise_s
+            [%message "Memory INIT parameter must be binary" (parameter : Parameter.t)]
+      in
+      Array.init size ~f:(fun address ->
+        Bits.select contents ~high:(((address + 1) * width) - 1) ~low:(address * width))
+    in
+    let initialization = p.P.init in
+    let p =
+      P.map
+        ~f:(fun p ->
+          try pint p with
+          | _ -> 0)
+        p
+    in
+    let to_array signal ~port_width =
+      assert (width signal = p.P.rd_ports * port_width);
+      Array.init p.P.rd_ports ~f:(fun port ->
+        let low = port * port_width in
+        signal.:[low + port_width - 1, low])
+    in
+    let i =
+      Rom_I.
+        { rd_addr = to_array i.rd_addr ~port_width:p.P.abits
+        ; rd_clk = to_array i.rd_clk ~port_width:1
+        ; rd_en = to_array i.rd_en ~port_width:1
+        }
+    in
+    let bit value index = (value lsr index) land 1 <> 0 in
+    let read_mode port =
+      match bit p.P.rd_clk_enable port, bit p.P.rd_transparent port with
+      | true, true -> `sync_wbr
+      | true, false -> `sync_rbw
+      | false, true -> `async_wbr
+      | false, false -> `async_rbw
+    in
+    let offset address = if p.P.offset = 0 then address else address -:. p.P.offset in
+    let read_ports =
+      Array.init p.P.rd_ports ~f:(fun port ->
+        { Lvt.reg_spec =
+            Reg_spec.create
+              ~clock:i.rd_clk.(port)
+              ~clock_edge:(if bit p.P.rd_clk_polarity port then Rising else Falling)
+              ()
+        ; rd = { ra = offset i.rd_addr.(port); re = i.rd_en.(port) }
+        ; mode = read_mode port
+        })
+    in
+    let initialization =
+      memory_initialization initialization ~size:p.P.size ~width:p.P.width
+    in
+    let address_width = Int.ceil_log2 p.P.size in
+    let q =
+      Signal.rom
+        ~read_addresses:
+          (Array.map read_ports ~f:(fun port ->
+             uresize port.Lvt.rd.ra ~width:address_width))
+        initialization
+    in
+    let q =
+      Array.mapi q ~f:(fun port q ->
+        match read_ports.(port).mode with
+        | `async_rbw | `async_wbr -> q
+        | `sync_rbw | `sync_wbr ->
+          reg read_ports.(port).reg_spec ~enable:read_ports.(port).rd.re q)
+    in
+    O.{ rd_data = concat_lsb (Array.to_list q) }
+  ;;
+
+  let initialization_is_nonzero parameter =
+    match parameter.Parameter.value with
+    | Int value -> value <> 0
+    | String bits -> String.exists bits ~f:(Char.equal '1')
+    | _ -> true
+  ;;
+
+  let ram cell p i =
+    if initialization_is_nonzero p.P.init
+    then raise_s [%message "Initialized writable memories are not supported"];
     let p =
       P.map
         ~f:(fun p ->
@@ -1158,17 +1284,32 @@ module Mem = struct
       ; wr = { we = i.I.wr_en.(w); wa = offset i.I.wr_addr.(w); d = i.I.wr_data.(w) }
       }
     in
-    let q =
-      L.memory
-        ~layout
-        ~rd:(Array.init p.P.rd_ports ~f:rd_port)
-        ~wr:(Array.init p.P.wr_ports ~f:wr_port)
-    in
+    let rd = Array.init p.P.rd_ports ~f:rd_port in
+    let q = L.memory ~layout ~rd ~wr:(Array.init p.P.wr_ports ~f:wr_port) in
     O.{ rd_data = concat_lsb @@ Array.to_list q }
   ;;
 
-  let mem = "$mem", mem
-  let cells = [ mem ] |> List.map ~f:W.cell_implementation
+  let rom_cell = Rom_W.cell_implementation ("$mem", rom)
+  let ram_cell = Ram_W.cell_implementation ("$mem", ram)
+
+  let write_ports parameters =
+    let name = Parameter_name.of_string "WR_PORTS" in
+    { Parameter.name; value = Parameter.find_name_exn parameters name } |> pint
+  ;;
+
+  let mem =
+    { Cell_implementation.name = "$mem"
+    ; create_fn =
+        (fun cell parameters inputs ->
+          let%bind.Or_error implementation =
+            Or_error.try_with (fun () ->
+              if write_ports parameters = 0 then rom_cell else ram_cell)
+          in
+          implementation.create_fn cell parameters inputs)
+    }
+  ;;
+
+  let cells = [ mem ]
 end
 
 let cells =

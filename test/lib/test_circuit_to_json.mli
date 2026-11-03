@@ -3,8 +3,7 @@ open Hardcaml
 
 module I : sig
   type 'a t =
-    { clock : 'a
-    ; clear : 'a
+    { clocking : 'a Clocking.t
     ; a : 'a
     ; b : 'a
     }
